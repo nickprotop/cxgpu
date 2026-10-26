@@ -239,6 +239,72 @@ internal class OverviewTab : BaseResponsiveTab
     // Lifted to GpuFormat.Duration so the alert list formats durations identically.
     private static string FormatDelta(double seconds) => GpuFormat.Duration(seconds);
 
+    // One metric's history as a filled area chart: a braille plot sized to the
+    // card, the history resampled to the width, coloured by value through the
+    // metric's gradient stops, and labelled with clock ticks from TimeAxisChartTicks.
+    private SharpConsoleUI.Controls.ChartControl MetricChart(
+        string name, double maxValue, Color[] gradientStops,
+        IReadOnlyList<double> data)
+    {
+        var c = new SharpConsoleUI.Controls.ChartControl
+        {
+            Name = name,
+            PlotType = SharpConsoleUI.Controls.ChartPlotType.Area,
+            RenderMode = SharpConsoleUI.Controls.ChartRenderMode.Braille,
+            ResampleToWidth = true,
+            PlotHeight = _sparklineHeight,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Margin(0, 0, 1, 0),
+        };
+        c.YAxis.ShowLabels = false;
+        c.YAxis.Min = 0;
+        c.YAxis.Max = maxValue;
+        c.XAxis.ShowLabels = _showTimeAxis;
+
+        if (_showTimeAxis)
+        {
+            // The same clock-driven ticks the sparkline used, through the chart's
+            // own provider hook. The point count is read from the SERIES at paint
+            // time, not captured from the list handed over at build time - that
+            // list is empty before the first sample and would freeze the ticks off.
+            c.XAxis.TickProvider = ctx => TimeAxisChartTicks(ctx, c.Series[0].Points.Count);
+        }
+
+        var s = c.AddSeries(name, gradientStops[^1]);
+        s.Gradient = SharpConsoleUI.Helpers.ColorGradient.FromColors(gradientStops);
+        s.GradientAxis = SharpConsoleUI.Controls.ChartGradientAxis.Y;
+        s.SetValues(data);
+        return c;
+    }
+
+    /// <summary>TimeAxisTicks, expressed against the chart's axis context.</summary>
+    private IEnumerable<SharpConsoleUI.Controls.ChartAxisTick> TimeAxisChartTicks(
+        SharpConsoleUI.Controls.ChartAxisContext ctx, int pointCount)
+    {
+        var ticks = new List<SharpConsoleUI.Controls.ChartAxisTick>();
+        if (pointCount <= 1 || _refreshSeconds <= 0) return ticks;
+
+        double totalSeconds = (pointCount - 1) * _refreshSeconds;
+        int[] steps = { 10, 15, 30, 60, 120, 300, 600, 1800, 3600 };
+        double stepSec = steps[^1];
+        foreach (var step in steps) { if (totalSeconds / step <= 5) { stepSec = step; break; } }
+
+        var muted = UIConstants.MutedText;
+        double span = ctx.Max - ctx.Min;
+
+        for (double ago = 0; ago <= totalSeconds + 0.001; ago += stepSec)
+        {
+            double fraction = totalSeconds > 0 ? 1 - ago / totalSeconds : 1;
+            if (fraction < 0) break;
+
+            string label = ago <= 0.001 ? "now" : "-" + FormatDelta(ago);
+            ticks.Add(new SharpConsoleUI.Controls.ChartAxisTick(
+                ctx.Min + fraction * span, label, muted));
+        }
+        return ticks;
+    }
+
+
     // One-line hero vitals — an at-a-glance summary with per-metric icons and threshold coloring
     // (green → yellow → red with load), so the whole GPU state reads instantly.
     // Metrics the owning backend cannot measure are OMITTED rather than shown at zero: an absent fan
@@ -686,18 +752,9 @@ internal class OverviewTab : BaseResponsiveTab
                 .WithAnimatedValue()
                 .Build());
             utilCard.AddControl(Controls.RuleBuilder().WithColor(UIConstants.SeparatorColor).Build());
-            utilCard.AddControl(new SparklineBuilder()
-                .WithName("sel_util_spark")
-                .WithHeight(_sparklineHeight)
-                .WithMaxValue(100)
-                .WithMode(SparklineMode.Braille)
-                .WithAutoFitDataPoints()
-                .WithXAxis(_showTimeAxis ? TimeAxisTicks : null, _refreshSeconds)
-                .WithGradient(UIConstants.SparkCpuTotal)
-                .WithAlignment(HorizontalAlignment.Stretch)
-                .WithMargin(0, 0, 1, 0)
-                .WithData(_histories.Get($"{gpu.Index}_util"))
-                .Build());
+            utilCard.AddControl(MetricChart(
+                "sel_util_spark", 100, UIConstants.SparkCpuTotal,
+                _histories.Get($"{gpu.Index}_util")));
             panel.AddControl(utilCard);
 
             AddSectionSeparator(panel);
@@ -716,18 +773,9 @@ internal class OverviewTab : BaseResponsiveTab
                 .WithAnimatedValue()
                 .Build());
             memCard.AddControl(Controls.RuleBuilder().WithColor(UIConstants.SeparatorColor).Build());
-            memCard.AddControl(new SparklineBuilder()
-                .WithName("sel_mem_spark")
-                .WithHeight(_sparklineHeight)
-                .WithMaxValue(100)
-                .WithMode(SparklineMode.Braille)
-                .WithAutoFitDataPoints()
-                .WithXAxis(_showTimeAxis ? TimeAxisTicks : null, _refreshSeconds)
-                .WithGradient(UIConstants.SparkMemUsed)
-                .WithAlignment(HorizontalAlignment.Stretch)
-                .WithMargin(0, 0, 1, 0)
-                .WithData(_histories.Get($"{gpu.Index}_mem"))
-                .Build());
+            memCard.AddControl(MetricChart(
+                "sel_mem_spark", 100, UIConstants.SparkMemUsed,
+                _histories.Get($"{gpu.Index}_mem")));
             panel.AddControl(memCard);
 
             AddSectionSeparator(panel);
@@ -746,18 +794,9 @@ internal class OverviewTab : BaseResponsiveTab
                 .WithAnimatedValue()
                 .Build());
             tempCard.AddControl(Controls.RuleBuilder().WithColor(UIConstants.SeparatorColor).Build());
-            tempCard.AddControl(new SparklineBuilder()
-                .WithName("sel_temp_spark")
-                .WithHeight(_sparklineHeight)
-                .WithMaxValue(100)
-                .WithMode(SparklineMode.Braille)
-                .WithAutoFitDataPoints()
-                .WithXAxis(_showTimeAxis ? TimeAxisTicks : null, _refreshSeconds)
-                .WithGradient(UIConstants.SparkCpuTotal)
-                .WithAlignment(HorizontalAlignment.Stretch)
-                .WithMargin(0, 0, 1, 0)
-                .WithData(_histories.Get($"{gpu.Index}_temp"))
-                .Build());
+            tempCard.AddControl(MetricChart(
+                "sel_temp_spark", 100, UIConstants.SparkCpuTotal,
+                _histories.Get($"{gpu.Index}_temp")));
             panel.AddControl(tempCard);
 
             AddSectionSeparator(panel);
@@ -776,18 +815,9 @@ internal class OverviewTab : BaseResponsiveTab
                 .WithAnimatedValue()
                 .Build());
             powerCard.AddControl(Controls.RuleBuilder().WithColor(UIConstants.SeparatorColor).Build());
-            powerCard.AddControl(new SparklineBuilder()
-                .WithName("sel_power_spark")
-                .WithHeight(_sparklineHeight)
-                .WithMaxValue(GpuFormat.PowerScale(gpu))
-                .WithMode(SparklineMode.Braille)
-                .WithAutoFitDataPoints()
-                .WithXAxis(_showTimeAxis ? TimeAxisTicks : null, _refreshSeconds)
-                .WithGradient(UIConstants.SparkCpuTotal)
-                .WithAlignment(HorizontalAlignment.Stretch)
-                .WithMargin(0, 0, 1, 0)
-                .WithData(_histories.Get($"{gpu.Index}_power"))
-                .Build());
+            powerCard.AddControl(MetricChart(
+                "sel_power_spark", 100, UIConstants.SparkCpuTotal,
+                _histories.Get($"{gpu.Index}_power")));
             panel.AddControl(powerCard);
 
             // Fan Speed — only for backends with a fan sensor. This APU has none (fan1_input is
@@ -811,18 +841,9 @@ internal class OverviewTab : BaseResponsiveTab
                 .WithAnimatedValue()
                 .Build());
             fanCard.AddControl(Controls.RuleBuilder().WithColor(UIConstants.SeparatorColor).Build());
-            fanCard.AddControl(new SparklineBuilder()
-                .WithName("sel_fan_spark")
-                .WithHeight(_sparklineHeight)
-                .WithMaxValue(100)
-                .WithMode(SparklineMode.Braille)
-                .WithAutoFitDataPoints()
-                .WithXAxis(_showTimeAxis ? TimeAxisTicks : null, _refreshSeconds)
-                .WithGradient(UIConstants.SparkCpuTotal)
-                .WithAlignment(HorizontalAlignment.Stretch)
-                .WithMargin(0, 0, 1, 0)
-                .WithData(_histories.Get($"{gpu.Index}_fan"))
-                .Build());
+            fanCard.AddControl(MetricChart(
+                "sel_fan_spark", 100, UIConstants.SparkCpuTotal,
+                _histories.Get($"{gpu.Index}_fan")));
             panel.AddControl(fanCard);
             // No trailing separator after the last card — it would leave a stray line at the bottom.
         }
@@ -954,21 +975,22 @@ internal class OverviewTab : BaseResponsiveTab
                 }
             }
 
-            // Update Sparklines (they are children of the cards)
-            if (FindControlRecursive<SparklineControl>(panel, "sel_util_spark", out var uSpark) && uSpark != null)
-                uSpark.SetDataPoints(_histories.Get($"{gpu.Index}_util"));
+            // Update the metric charts (children of the cards).
+            foreach (var (control, key) in new[]
+            {
+                ("sel_util_spark", "util"), ("sel_mem_spark", "mem"), ("sel_temp_spark", "temp"),
+                ("sel_power_spark", "power"), ("sel_fan_spark", "fan"),
+            })
+            {
+                if (!FindControlRecursive<SharpConsoleUI.Controls.ChartControl>(panel, control, out var chart)
+                    || chart == null || chart.Series.Count == 0)
+                {
+                    continue;
+                }
 
-            if (FindControlRecursive<SparklineControl>(panel, "sel_mem_spark", out var mSpark) && mSpark != null)
-                mSpark.SetDataPoints(_histories.Get($"{gpu.Index}_mem"));
-
-            if (FindControlRecursive<SparklineControl>(panel, "sel_temp_spark", out var tSpark) && tSpark != null)
-                tSpark.SetDataPoints(_histories.Get($"{gpu.Index}_temp"));
-
-            if (FindControlRecursive<SparklineControl>(panel, "sel_power_spark", out var pSpark) && pSpark != null)
-                pSpark.SetDataPoints(_histories.Get($"{gpu.Index}_power"));
-
-            if (FindControlRecursive<SparklineControl>(panel, "sel_fan_spark", out var fSpark) && fSpark != null)
-                fSpark.SetDataPoints(_histories.Get($"{gpu.Index}_fan"));
+                chart.Series[0].SetValues(_histories.Get($"{gpu.Index}_{key}"));
+                chart.Invalidate(SharpConsoleUI.Invalidation.Repaint);
+            }
         }
     }
 
