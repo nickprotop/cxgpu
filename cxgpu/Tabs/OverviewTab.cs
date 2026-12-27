@@ -816,7 +816,7 @@ internal class OverviewTab : BaseResponsiveTab
                 .Build());
             powerCard.AddControl(Controls.RuleBuilder().WithColor(UIConstants.SeparatorColor).Build());
             powerCard.AddControl(MetricChart(
-                "sel_power_spark", 100, UIConstants.SparkCpuTotal,
+                "sel_power_spark", GpuFormat.PowerScale(gpu), UIConstants.SparkCpuTotal,
                 _histories.Get($"{gpu.Index}_power")));
             panel.AddControl(powerCard);
 
