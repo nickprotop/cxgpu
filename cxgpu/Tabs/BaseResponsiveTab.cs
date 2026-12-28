@@ -61,7 +61,7 @@ internal abstract class BaseResponsiveTab : ITab
     public virtual void HandleResize(int newWidth, int newHeight)
     {
         var grid = FindPanel();
-        if (grid == null || !grid.Visible)
+        if (grid == null)
             return;
 
         var desired = newWidth >= LayoutThresholdWidth

@@ -58,6 +58,12 @@ internal class OverviewTab : BaseResponsiveTab
     // wraps its panels against the same width.
     private int _stripWidth = 80;
 
+    // The width of the spec sheet beside the graphs, or zero in the narrow layout.
+    private int _leftWidth;
+
+    // The last reading. A resize comes in many small steps, and asking the cards at each one would make it stutter.
+    private GpuSnapshot? _lastSnapshot;
+
     // Columns a card consumes around its content, subtracted when computing the strip's usable
     // width: 2 border + 2 padding (BuildCard uses Padding(1,0,1,0)) + 2 for the panel's scrollbar
     // gutter and a column of slack, so a tile never sits flush against the border.
@@ -851,6 +857,8 @@ internal class OverviewTab : BaseResponsiveTab
 
     protected override void UpdateHistory(GpuSnapshot snapshot)
     {
+        _lastSnapshot = snapshot;
+
         // Fleet gauge history for EVERY GPU, selected or not, so a panel already shows a trend the
         // first time you look at the dashboard.
         _fleetGrid.RecordHistory(snapshot);
@@ -996,10 +1004,6 @@ internal class OverviewTab : BaseResponsiveTab
 
     public override IWindowControl BuildPanel(GpuSnapshot initialSnapshot, int windowWidth)
     {
-        var layoutMode = windowWidth >= LayoutThresholdWidth
-            ? ResponsiveLayoutMode.Wide
-            : ResponsiveLayoutMode.Narrow;
-
         var grid = new GridControl
         {
             Name = PanelControlName,
@@ -1010,23 +1014,61 @@ internal class OverviewTab : BaseResponsiveTab
             ForegroundColor = UIConstants.PrimaryText
         };
 
-        if (layoutMode == ResponsiveLayoutMode.Wide)
+        FillGrid(grid, initialSnapshot, windowWidth);
+        return grid;
+    }
+
+    // The base class rebuilds a HorizontalGridControl, and this tab lays out with a GridControl. A
+    // resize while another tab is in front counts too, or the old layout would be there on return.
+    public override void HandleResize(int newWidth, int newHeight)
+    {
+        if (LayoutFor(newWidth) == _currentLayout)
+        {
+            // The next update wraps the GPU tiles to this.
+            _stripWidth = StripWidthFor(newWidth);
+            return;
+        }
+
+        if (FindMainWindow()?.FindControl<GridControl>(PanelControlName) is not { } grid) return;
+
+        FillGrid(grid, _lastSnapshot ?? Stats.ReadSnapshot(), newWidth);
+        FindMainWindow()?.ForceRebuildLayout();
+    }
+
+    private ResponsiveLayoutMode LayoutFor(int windowWidth) =>
+        windowWidth >= LayoutThresholdWidth ? ResponsiveLayoutMode.Wide : ResponsiveLayoutMode.Narrow;
+
+    // Width available to the strip's tiles: the column with the graphs, less the card border+padding
+    // and the panel's scrollbar gutter. Drives where the tile rows wrap.
+    private int StripWidthFor(int windowWidth) =>
+        Math.Max(20, windowWidth - (_leftWidth > 0 ? _leftWidth + UIConstants.SeparatorColumnWidth : 0) - CardChromeWidth);
+
+    // Puts the columns for a width into the grid, in place of whatever it held.
+    private void FillGrid(GridControl grid, GpuSnapshot initialSnapshot, int windowWidth)
+    {
+        _lastSnapshot = initialSnapshot;
+        _currentLayout = LayoutFor(windowWidth);
+        _leftWidth = 0;
+
+        grid.ClearControls();
+        grid.ColumnDefinitions.Clear();
+        grid.RowDefinitions.Clear();
+
+        if (_currentLayout == ResponsiveLayoutMode.Wide)
         {
             // Left column sized to the spec-sheet's actual content. Auto() can't size to a
             // ScrollablePanel (it's a scrolling viewport that fills its space), so we MEASURE the
             // built lines with MarkupParser.StripLength (true display width, markup stripped) and
             // set a fixed width from that + padding. The graphs take the rest via Star.
             var leftLines = BuildTextContent(initialSnapshot);
-            int leftWidth = MeasureMaxWidth(leftLines) + LeftColumnPadding + 1;  // +1 for the left gutter margin
+            _leftWidth = MeasureMaxWidth(leftLines) + LeftColumnPadding + 1;  // +1 for the left gutter margin
 
-            grid.ColumnDefinitions.Add(GridLength.Cells(leftWidth));
+            grid.ColumnDefinitions.Add(GridLength.Cells(_leftWidth));
             grid.ColumnDefinitions.Add(GridLength.Cells(UIConstants.SeparatorColumnWidth));
             grid.ColumnDefinitions.Add(GridLength.Star(1.0));
             grid.RowDefinitions.Add(GridLength.Star(1.0));
 
-            // Width available to the strip's tiles: the right column, less the card border+padding
-            // and the panel's scrollbar gutter. Drives where the tile rows wrap.
-            _stripWidth = Math.Max(20, windowWidth - leftWidth - UIConstants.SeparatorColumnWidth - CardChromeWidth);
+            _stripWidth = StripWidthFor(windowWidth);
 
             var leftPanel = BuildScrollablePanel();
             leftPanel.BackgroundColor = UIConstants.LeftPanelBg;
@@ -1048,7 +1090,7 @@ internal class OverviewTab : BaseResponsiveTab
             grid.ColumnDefinitions.Add(GridLength.Star(1.0));
             grid.RowDefinitions.Add(GridLength.Star(1.0));
 
-            _stripWidth = Math.Max(20, windowWidth - CardChromeWidth);
+            _stripWidth = StripWidthFor(windowWidth);
 
             var mainPanel = BuildScrollablePanel();
             mainPanel.Name = GraphPanelName;
@@ -1058,8 +1100,6 @@ internal class OverviewTab : BaseResponsiveTab
 
             grid.Place(mainPanel, 0, 0, 1, 1);
         }
-
-        return grid;
     }
 
     private bool FindControlRecursive<T>(IWindowControl root, string name, out T? result) where T : class
